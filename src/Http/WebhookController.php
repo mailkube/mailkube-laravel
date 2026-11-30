@@ -119,7 +119,9 @@ final class WebhookController
      * Flatten Symfony's header bag into the single-value map the SDK reads.
      *
      * HTTP allows a header to repeat, so the bag stores every name as a list. The signature headers
-     * never repeat, and the first value is the one that was sent.
+     * never repeat, and `get()` returns the first value, the one that was sent. The names come from
+     * `keys()` rather than from `all()`'s keys: PHP turns a numeric header name into an integer key,
+     * which symfony/http-foundation 8.2 declares and `keys()` converts back to a string.
      *
      * @phpstan-return array<string, string>
      */
@@ -127,9 +129,9 @@ final class WebhookController
     {
         $headers = [];
 
-        foreach ($request->headers->all() as $name => $values) {
-            $first = $values[0] ?? null;
-            if (is_string($first)) {
+        foreach ($request->headers->keys() as $name) {
+            $first = $request->headers->get($name);
+            if ($first !== null) {
                 $headers[$name] = $first;
             }
         }
