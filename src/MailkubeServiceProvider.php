@@ -5,6 +5,8 @@ declare(strict_types=1);
 namespace Mailkube\Laravel;
 
 use Illuminate\Contracts\Config\Repository as ConfigRepository;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
+use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Route;
@@ -27,6 +29,23 @@ final class MailkubeServiceProvider extends ServiceProvider
      * Path to the packaged config file, relative to this class.
      */
     private const CONFIG_PATH = __DIR__ . '/../config/mailkube.php';
+
+    /**
+     * The CSRF middleware the webhook routes are exempt from, by every name a supported Laravel
+     * major gives it.
+     *
+     * Laravel 12's `web` group lists `ValidateCsrfToken` and Laravel 13's lists
+     * `PreventRequestForgery`; an older skeleton names its own subclass of `VerifyCsrfToken`.
+     * Laravel's exclusion also removes subclasses, so these three cover all of them.
+     * `PreventRequestForgery` is a string because Laravel 12 has no such class.
+     *
+     * @var list<string>
+     */
+    private const CSRF_MIDDLEWARE = [
+        VerifyCsrfToken::class,
+        ValidateCsrfToken::class,
+        'Illuminate\\Foundation\\Http\\Middleware\\PreventRequestForgery',
+    ];
 
     /**
      * Bind the package's configuration and its SDK client.
@@ -115,6 +134,10 @@ final class MailkubeServiceProvider extends ServiceProvider
      *
      * Default is off. A package that mounts an unauthenticated POST route on installation is a
      * surprise, and the surprise is a security one.
+     *
+     * Two routes share the path: GET answers mailkube's registration handshake and POST receives
+     * deliveries. Both are exempt from CSRF, because neither request carries a session, and a CSRF
+     * refusal on the probe or on a delivery is a 419 mailkube cannot get past.
      */
     private function registerWebhookRoute(): void
     {
@@ -128,8 +151,13 @@ final class MailkubeServiceProvider extends ServiceProvider
         $middleware = $config->get('mailkube.webhooks.middleware', ['api']);
         $groups = is_array($middleware) ? array_values(array_filter($middleware, 'is_string')) : ['api'];
 
-        Route::post($path, WebhookController::class)
-            ->middleware($groups)
-            ->name('mailkube.webhooks');
+        Route::middleware($groups)
+            ->withoutMiddleware(self::CSRF_MIDDLEWARE)
+            ->group(static function () use ($path): void {
+                // The GET route stays unnamed. Two routes under one name make `route:cache` fail,
+                // and an application route on the same method and path replaces this one anyway.
+                Route::get($path, [WebhookController::class, 'handshake']);
+                Route::post($path, WebhookController::class)->name('mailkube.webhooks');
+            });
     }
 }
