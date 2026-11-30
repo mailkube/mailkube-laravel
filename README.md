@@ -96,7 +96,7 @@ Reading order for every setting: the per-mailer array in `config/mail.php`, then
 | Timeout | `timeout` | `MAILKUBE_TIMEOUT` | the SDK's |
 | Log channel | | `MAILKUBE_LOG_CHANNEL` | none (silent) |
 | Webhook path | | `MAILKUBE_WEBHOOK_PATH` | none (no route) |
-| Webhook secret | | `MAILKUBE_WEBHOOK_SECRET` | required for webhooks |
+| Webhook secret | | `MAILKUBE_WEBHOOK_SECRET` | required for deliveries |
 | Webhook tolerance | | `MAILKUBE_WEBHOOK_TOLERANCE` | the SDK's |
 
 An unset setting is **omitted** rather than passed along as null, so the SDK's own resolution still
@@ -158,8 +158,8 @@ retry, and Laravel's queue is what retries them.
 
 ## Webhooks
 
-Off by default. A package should not mount an unauthenticated POST route just for being installed,
-so you opt in by naming a path:
+Off by default. A package should not mount an unauthenticated route just for being installed, so you
+opt in by naming a path:
 
 ```dotenv
 MAILKUBE_WEBHOOK_PATH=webhooks/mailkube
@@ -194,18 +194,42 @@ reaches your listener with its payload intact instead of being dropped.
 Listeners run inside the request unless you queue them, and the endpoint answers as soon as they
 return. Queue anything slow, or delivery latency becomes retries.
 
-**The route defaults to the `api` middleware group**, which has no CSRF verification. A
-machine-to-machine POST cannot present a CSRF token, so if you move it into `web` you must add the
-path to your CSRF exceptions or every delivery is rejected with a 419. Likewise, any middleware that
-decodes and re-encodes the request body breaks the signature: it no longer covers the bytes that
-were signed.
+### Registering the endpoint
 
-Point it at your own controller instead, if you prefer:
+The path answers mailkube's registration handshake itself. Before mailkube keeps an endpoint, it
+sends `GET <url>?hub.mode=subscribe&hub.challenge=<token>` and expects the token back as a `200`
+plain-text body. The package's GET route on the same path gives that answer, and it needs no signing
+secret yet: mailkube shows the secret once registration succeeds, so you set
+`MAILKUBE_WEBHOOK_SECRET` after registering. Naming the path is all the setup the probe needs.
+
+Register the URL exactly as your application serves the route: its scheme, host and path, with no
+trailing slash. mailkube follows no redirect, so an HTTP to HTTPS hop, a `www.` hop or the
+trailing-slash redirect in Laravel's default `public/.htaccess` fails the probe.
+
+An earlier version of this guide asked you to add a GET route of your own on this path. It keeps
+working: Laravel loads application routes after package routes, and a later route for the same
+method and path replaces the earlier one, so your route answers the probe until you delete it.
+
+### Middleware
+
+**Both routes default to the `api` middleware group**, which has no session, and both are exempt
+from Laravel's CSRF middleware. Neither the probe nor a delivery carries a session or a CSRF token,
+so the exemption holds when you move the routes into `web` as well. Keep authentication middleware
+off this path: the signature authenticates a delivery, and a login redirect stops the probe and every
+delivery after it. Any middleware that decodes and re-encodes the request body breaks the signature,
+because it no longer covers the bytes that were signed.
+
+Point your own path at the controller instead, if you prefer. Mount both methods on the same path:
 
 ```php
-Route::post('/hooks/mail', \Mailkube\Laravel\Http\WebhookController::class)
-    ->middleware('api');
+use Mailkube\Laravel\Http\WebhookController;
+
+Route::get('/hooks/mail', [WebhookController::class, 'handshake'])->middleware('api');
+Route::post('/hooks/mail', WebhookController::class)->middleware('api');
 ```
+
+Routes you mount yourself carry only the middleware you give them, and the `api` group has no CSRF
+check to exempt them from.
 
 ## Extending this package
 

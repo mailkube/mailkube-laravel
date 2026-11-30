@@ -52,11 +52,15 @@ return [
     |
     | `path` is null by default, which means NO route is registered. An HTTP endpoint that appears
     | in an application merely because a package was installed is a surprise, so opting in is
-    | explicit. Set it to something like 'webhooks/mailkube' to enable it.
+    | explicit. Set it to something like 'webhooks/mailkube' to enable it. The path then answers
+    | GET with mailkube's registration handshake and POST with deliveries.
     |
-    | The route defaults to the `api` middleware group: it has no session and therefore no CSRF
-    | verification, which a machine-to-machine POST cannot satisfy. If you move it into `web`, add
-    | the path to your CSRF exceptions or every delivery is rejected with a 419.
+    | The routes default to the `api` middleware group, which has no session. Both are exempt from
+    | Laravel's CSRF middleware in any group, because neither the probe nor a delivery carries a
+    | token. Keep authentication middleware off them: the signature is the authentication.
+    |
+    | `secret` is read on POST alone. mailkube shows it once registration has succeeded, so the
+    | handshake is answered before it is set.
     |
     */
 
